@@ -96,6 +96,7 @@ reach it, and only when `vars.DEPLOY_ENABLED == 'true'`.
 | Deploy run | `48315860970`, commit `195e958`, all five jobs success |
 | Live `/version` | `{"commit":"195e9587e84b05b26ffa6cad093b50da4782e664","ref":"main","runId":"48315860970"}` |
 | Which run built it | `runId` is the GitHub Actions run ID, not a local build |
+| Documentation commits deploy too | run `48316537152`, commit `22c9018`, five jobs success, live commit moved to `22c9018` |
 | Red CI with deploy enabled | PR #2, `Test` failed, `Deploy` skipped, live commit unchanged |
 | Red CI before setup | PR #1, `Test` failed, `Deploy` skipped |
 | First green run | `48284273146`, four CI jobs green, deploy skipped because `DEPLOY_ENABLED` was unset |
@@ -270,9 +271,9 @@ Read back from the account and the live URL on 9 December 2026.
 | Account | `390866253808` |
 | Function | `aws-cicd-github-oidc`, `nodejs22.x`, arm64, 512 MB, 10 s |
 | URL | `https://3nu4vrvnrisxpogp5oujkwjemm0zrbax.lambda-url.eu-west-2.on.aws/` |
-| Deployed by | GitHub Actions run `48315860970`, commit `195e958` |
+| Deployed by | GitHub Actions run `48315860970`, commit `195e958`, the last change to application code |
 | Deploy job duration | 22 seconds |
-| Live commit | `195e9587e84b05b26ffa6cad093b50da4782e664` |
+| Live commit | `195e9587e84b05b26ffa6cad093b50da4782e664` in that run. Every push is deployed, documentation included, so the live commit always tracks the tip of `main` |
 | Function URL auth | `NONE`, two statements, `lambda:InvokeFunctionUrl` and `lambda:InvokeFunction` limited to function URL traffic |
 | OIDC provider | `arn:aws:iam::390866253808:oidc-provider/token.actions.githubusercontent.com` |
 | Deployment role | `GitHubActionsCicdRole`, four Lambda actions on one ARN |
