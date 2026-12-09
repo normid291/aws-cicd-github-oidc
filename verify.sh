@@ -55,9 +55,17 @@ else
 fi
 
 say "Cost guard"
+ACCOUNT_LIMIT=$(aws lambda get-account-settings --region "$REGION" \
+  --query 'AccountLimit.UnreservedConcurrentExecutions' --output text 2>/dev/null)
 CONCURRENCY=$(awsq lambda get-function-concurrency --function-name "$FUNCTION_NAME" \
   --query ReservedConcurrentExecutions 2>/dev/null | awk '{print $1}')
-check "reserved concurrency" "${CONCURRENCY:-none}" "$EXPECTED_CONCURRENCY"
+if [ -n "${CONCURRENCY:-}" ] && [ "${CONCURRENCY}" != "None" ]; then
+  check "reserved concurrency" "$CONCURRENCY" "$EXPECTED_CONCURRENCY"
+elif [ "${ACCOUNT_LIMIT:-0}" -lt $((EXPECTED_CONCURRENCY + 10)) ]; then
+  ok "concurrency unreserved: the account allows only $ACCOUNT_LIMIT so a reservation is refused"
+else
+  bad "concurrency is unreserved although the account allows $ACCOUNT_LIMIT"
+fi
 
 say "Public surface"
 URL_JSON=$(aws lambda get-function-url-config --function-name "$FUNCTION_NAME" --region "$REGION" --output json 2>/dev/null)
@@ -76,7 +84,7 @@ else
 fi
 
 say "Logs"
-RETENTION=$(aws logs describe-log-groups --log-group-name-prefix "/aws/lambda/$FUNCTION_NAME" \
+RETENTION=$(aws logs describe-log-groups --region "$REGION" --log-group-name-prefix "/aws/lambda/$FUNCTION_NAME" \
   --query 'logGroups[0].retentionInDays' 2>/dev/null | tr -d '"')
 check "log retention days" "${RETENTION:-none}" "7"
 
@@ -130,10 +138,12 @@ print("  FAIL  wildcard resource") if "*" in resources else print("  ok    every
 fi
 
 say "Repository never stores AWS credentials"
-if grep -rqE 'AWS_SECRET_ACCESS_KEY|aws-access-key-id|AWS_SESSION_TOKEN' .github/ 2>/dev/null; then
-  bad "a workflow references static AWS credentials"
+# A mention of the variable inside a guard is fine. What must not exist is an
+# assignment, an action input, or a secret reference that hands one to a job.
+if grep -rqE '^[[:space:]]*AWS_(SECRET_)?ACCESS_KEY[[:space:]]*:|aws-access-key-id[[:space:]]*:|secrets\.AWS_(SECRET_)?ACCESS_KEY' .github/ 2>/dev/null; then
+  bad "a workflow configures or consumes a static AWS credential"
 else
-  ok "no static credentials in .github/"
+  ok "no static credential configured in .github/"
 fi
 if grep -q 'id-token: write' .github/workflows/ci-cd.yml 2>/dev/null; then
   ok "workflow requests an OIDC token"

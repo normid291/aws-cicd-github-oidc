@@ -69,7 +69,8 @@ COMMIT=$(unzip -p lambda.zip build-info.json | python3 -c 'import json,sys; prin
 ok "artifact reports commit $COMMIT"
 
 say "Lambda function"
-if aws lambda get-function --function-name "$FUNCTION_NAME" >/dev/null 2>&1; then
+# The region flag matters here: the CLI default is not this project's region.
+if aws lambda get-function --function-name "$FUNCTION_NAME" --region "$REGION" >/dev/null 2>&1; then
   ok "function exists, updating code"
   awsq lambda update-function-code \
     --function-name "$FUNCTION_NAME" \
@@ -79,8 +80,8 @@ if aws lambda get-function --function-name "$FUNCTION_NAME" >/dev/null 2>&1; the
     --runtime "$RUNTIME" \
     --handler "$HANDLER" \
     --memory-size "$MEMORY" \
-    --timeout "$TIMEOUT" \
-    --architectures arm64 >/dev/null
+    --timeout "$TIMEOUT" >/dev/null
+  # Architecture is fixed at creation and cannot be changed by this call.
 else
   awsq lambda create-function \
     --function-name "$FUNCTION_NAME" \
@@ -104,11 +105,20 @@ ok "update status $STATUS"
 
 say "Cost guard"
 # A public URL on an unrestricted function is an open invitation to run up the
-# request bill. A small reserved concurrency throttles instead of charging.
-awsq lambda put-function-concurrency \
-  --function-name "$FUNCTION_NAME" \
-  --reserved-concurrent-executions "$RESERVED_CONCURRENCY" >/dev/null
-ok "reserved concurrency $RESERVED_CONCURRENCY"
+# request bill. A small reserved concurrency throttles instead of charging, but
+# AWS refuses a reservation that would leave the account below 10 unreserved
+# executions, so check the account limit instead of assuming there is room.
+ACCOUNT_LIMIT=$(aws lambda get-account-settings --region "$REGION" \
+  --query 'AccountLimit.UnreservedConcurrentExecutions' --output text)
+if [ "${ACCOUNT_LIMIT:-0}" -ge $((RESERVED_CONCURRENCY + 10)) ]; then
+  awsq lambda put-function-concurrency \
+    --function-name "$FUNCTION_NAME" \
+    --reserved-concurrent-executions "$RESERVED_CONCURRENCY" >/dev/null
+  ok "reserved concurrency $RESERVED_CONCURRENCY"
+else
+  warn "this account allows $ACCOUNT_LIMIT unreserved executions"
+  warn "reserving $RESERVED_CONCURRENCY would leave fewer than the required 10, so concurrency stays unreserved"
+fi
 
 say "Public function URL"
 if aws lambda get-function-url-config --function-name "$FUNCTION_NAME" --region "$REGION" >/dev/null 2>&1; then
@@ -119,6 +129,26 @@ else
     --auth-type NONE --region "$REGION" --query FunctionUrl --output text)
   ok "created with auth type NONE, $FUNCTION_URL"
 fi
+
+# Auth type NONE is not enough on its own: the function also needs a resource
+# policy that allows an unauthenticated caller to reach it, one statement for
+# the URL action and one for the invoke action, both limited to function URL
+# traffic. These are the only public permissions this project adds.
+add_public_permission() {
+  local sid="$1"; shift
+  if aws lambda get-policy --function-name "$FUNCTION_NAME" --region "$REGION" \
+      --query Policy --output text 2>/dev/null | grep -q "$sid"; then
+    return 0
+  fi
+  aws lambda add-permission --function-name "$FUNCTION_NAME" --region "$REGION" \
+    --statement-id "$sid" --principal '*' "$@" >/dev/null
+}
+
+add_public_permission FunctionUrlPublicUrl \
+  --action lambda:InvokeFunctionUrl --function-url-auth-type NONE
+add_public_permission FunctionUrlPublicInvoke \
+  --action lambda:InvokeFunction --invoked-via-function-url
+ok "resource policy allows unauthenticated invocation through the URL only"
 
 say "Log retention"
 LOGGROUP="/aws/lambda/$FUNCTION_NAME"
@@ -135,7 +165,12 @@ while [ "$ATTEMPT" -le 20 ]; do
   sleep 3
   ATTEMPT=$((ATTEMPT + 1))
 done
-if printf '%s' "$SMOKE" | grep -q "\"commit\": \"$COMMIT\""; then
+LIVE_COMMIT=$(printf '%s' "$SMOKE" | python3 -c 'import json,sys
+try:
+    print(json.load(sys.stdin).get("commit", ""))
+except Exception:
+    print("")' 2>/dev/null || true)
+if [ "$LIVE_COMMIT" = "$COMMIT" ]; then
   ok "the URL serves commit $COMMIT"
 else
   bad "expected commit $COMMIT, got: ${SMOKE:-no response}"
