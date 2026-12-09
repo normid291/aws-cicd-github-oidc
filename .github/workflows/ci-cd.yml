@@ -113,6 +113,26 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
 
+      # When an assume fails, the useful question is what GitHub actually
+      # asserted. This prints the audience and subject, which are exactly the
+      # two values the trust policy compares.
+      - name: Show the identity GitHub presents
+        run: |
+          python3 - <<'PY'
+          import base64, json, os, urllib.request
+
+          url = os.environ['ACTIONS_ID_TOKEN_REQUEST_URL'] + '&audience=sts.amazonaws.com'
+          request = urllib.request.Request(
+              url, headers={'Authorization': 'bearer ' + os.environ['ACTIONS_ID_TOKEN_REQUEST_TOKEN']}
+          )
+          token = json.load(urllib.request.urlopen(request))['value']
+          payload = token.split('.')[1]
+          payload += '=' * (-len(payload) % 4)
+          claims = json.loads(base64.urlsafe_b64decode(payload))
+          for key in ('sub', 'aud', 'ref', 'event_name', 'repository'):
+              print(f'{key}: {claims.get(key)}')
+          PY
+
       - name: Assume the deployment role through OIDC
         uses: aws-actions/configure-aws-credentials@v6
         with:
