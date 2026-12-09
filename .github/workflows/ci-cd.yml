@@ -1,0 +1,168 @@
+name: CI/CD
+
+# Continuous integration runs on every push and pull request. Deployment only
+# happens after every check passes, and only from main.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Two pushes to main queue instead of one cancelling the other mid deploy.
+concurrency:
+  group: cicd-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: '22'
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - name: Upload coverage
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage
+          path: coverage/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - name: Build deployment package
+        run: npm run build
+      - name: The package is stamped with this commit
+        run: |
+          STAMPED=$(python3 -c 'import json; print(json.load(open("dist/build-info.json"))["commit"])')
+          echo "stamped $STAMPED"
+          test "$STAMPED" = "$GITHUB_SHA" || {
+            echo "build-info.json has $STAMPED, expected $GITHUB_SHA"
+            exit 1
+          }
+      - name: Upload deployment package
+        uses: actions/upload-artifact@v7
+        with:
+          name: lambda
+          path: lambda.zip
+          retention-days: 7
+
+  secrets:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Scan history for secrets
+        env:
+          GITLEAKS_VERSION: 8.30.1
+        run: |
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            | tar -xz gitleaks
+          ./gitleaks version
+          ./gitleaks detect --source . --no-banner --redact --exit-code 1
+
+  deploy:
+    name: Deploy
+    needs: [lint, test, build, secrets]
+    # Never on a pull request, including one from a fork. Never until the
+    # function exists and the repository variable is set.
+    if: github.event_name != 'pull_request' && vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Assume the deployment role through OIDC
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/GitHubActionsCicdRole
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: gha-${{ github.run_id }}
+
+      - name: Prove no static credentials were configured
+        run: |
+          if [ -n "${AWS_ACCESS_KEY_ID:-}" ] || [ -n "${AWS_SECRET_ACCESS_KEY:-}" ]; then
+            echo "a static access key reached the runner"
+            exit 1
+          fi
+          aws sts get-caller-identity --output json
+
+      - run: npm ci
+      - run: npm run build
+
+      - name: Update the function code
+        run: |
+          aws lambda update-function-code \
+            --function-name aws-cicd-github-oidc \
+            --zip-file fileb://lambda.zip \
+            --output json
+          aws lambda wait function-updated-v2 --function-name aws-cicd-github-oidc
+
+      - name: Deployed code reports the commit that built it
+        run: |
+          URL=$(aws lambda get-function-url-config \
+            --function-name aws-cicd-github-oidc --query FunctionUrl --output text)
+          echo "url $URL"
+          for attempt in $(seq 1 20); do
+            BODY=$(curl -sS -m 10 "${URL}version" || true)
+            LIVE=$(printf '%s' "$BODY" | jq -r '.commit // empty' 2>/dev/null || true)
+            if [ "$LIVE" = "$GITHUB_SHA" ]; then
+              echo "live commit $LIVE matches \$GITHUB_SHA"
+              exit 0
+            fi
+            echo "attempt $attempt: live ${LIVE:-none}, waiting"
+            sleep 3
+          done
+          echo "the deployed function never reported $GITHUB_SHA"
+          exit 1
+
+      - name: Summary
+        run: |
+          echo "### Deployed" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Item | Value |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|---|---|" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Commit | \`$GITHUB_SHA\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Actor | \`$GITHUB_ACTOR\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Function | aws-cicd-github-oidc |" >> "$GITHUB_STEP_SUMMARY"

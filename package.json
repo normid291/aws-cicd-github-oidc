@@ -1,0 +1,39 @@
+{
+  "name": "aws-cicd-github-oidc",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Express API deployed to Lambda by GitHub Actions using OIDC, with no stored AWS credentials",
+  "main": "src/lambda.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "lint": "eslint .",
+    "test": "jest --coverage",
+    "build": "bash scripts/build.sh"
+  },
+  "keywords": [
+    "cicd",
+    "github-actions",
+    "oidc",
+    "lambda"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@codegenie/serverless-express": "^4.17.1",
+    "express": "^4.21.2"
+  },
+  "devDependencies": {
+    "eslint": "^10.16.0",
+    "jest": "^30.5.2",
+    "supertest": "^7.0.0"
+  },
+  "jest": {
+    "testEnvironment": "node",
+    "coverageDirectory": "coverage",
+    "collectCoverageFrom": [
+      "src/**/*.js"
+    ]
+  }
+}
