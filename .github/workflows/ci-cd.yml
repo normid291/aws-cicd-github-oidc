@@ -140,13 +140,23 @@ jobs:
           aws-region: ${{ vars.AWS_REGION }}
           role-session-name: gha-${{ github.run_id }}
 
-      - name: Prove no static credentials were configured
+      - name: Prove these are temporary role credentials
         run: |
-          if [ -n "${AWS_ACCESS_KEY_ID:-}" ] || [ -n "${AWS_SECRET_ACCESS_KEY:-}" ]; then
-            echo "a static access key reached the runner"
+          if [ -z "${AWS_SESSION_TOKEN:-}" ]; then
+            echo "no session token, these are not temporary credentials"
             exit 1
           fi
-          aws sts get-caller-identity --output json
+          ARN=$(aws sts get-caller-identity --query Arn --output text)
+          echo "caller $ARN"
+          case "$ARN" in
+            arn:aws:sts::*:assumed-role/GitHubActionsCicdRole/*)
+              echo "temporary credentials for GitHubActionsCicdRole, expires with the session"
+              ;;
+            *)
+              echo "not the expected role"
+              exit 1
+              ;;
+          esac
 
       - run: npm ci
       - run: npm run build
