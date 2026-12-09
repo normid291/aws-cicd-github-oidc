@@ -97,6 +97,32 @@ say "GitHub Actions role"
 # The subject is pinned to pushes to main on this repository. The original
 # project used repo:owner/name:* which lets any branch, tag or fork pull
 # request assume the role and write to the bucket.
+#
+# GitHub now embeds immutable numeric owner and repository IDs in the subject,
+# so the value a tutorial shows (repo:owner/name:ref:refs/heads/main) never
+# matches and the assume fails with a bare "not authorized". Both spellings are
+# allowed, both exact, neither a wildcard.
+SUBJECT_SHORT="repo:${GITHUB_REPO}:ref:refs/heads/main"
+SUBJECT_IMMUTABLE="${OIDC_SUBJECT:-}"
+if [ -n "$SUBJECT_IMMUTABLE" ]; then
+  ok "using the subject passed in OIDC_SUBJECT"
+elif command -v gh >/dev/null 2>&1; then
+  OWNER_ID=$(gh api "repos/${GITHUB_REPO}" --jq '.owner.id' 2>/dev/null || true)
+  REPO_ID=$(gh api "repos/${GITHUB_REPO}" --jq '.id' 2>/dev/null || true)
+  if [ -n "${OWNER_ID:-}" ] && [ -n "${REPO_ID:-}" ]; then
+    OWNER="${GITHUB_REPO%%/*}"
+    NAME="${GITHUB_REPO##*/}"
+    SUBJECT_IMMUTABLE="repo:${OWNER}@${OWNER_ID}/${NAME}@${REPO_ID}:ref:refs/heads/main"
+  fi
+fi
+if [ -z "$SUBJECT_IMMUTABLE" ]; then
+  warn "gh is unavailable, so only the short subject is allowed"
+  SUBJECTS="\"${SUBJECT_SHORT}\""
+else
+  ok "subject ${SUBJECT_IMMUTABLE}"
+  SUBJECTS="\"${SUBJECT_SHORT}\", \"${SUBJECT_IMMUTABLE}\""
+fi
+
 cat > "$TMPDIR_LOCAL/github-trust.json" <<JSON
 {
   "Version": "2012-10-17",
@@ -109,7 +135,7 @@ cat > "$TMPDIR_LOCAL/github-trust.json" <<JSON
     "Condition": {
       "StringEquals": {
         "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-        "token.actions.githubusercontent.com:sub": "repo:${GITHUB_REPO}:ref:refs/heads/main"
+        "token.actions.githubusercontent.com:sub": [${SUBJECTS}]
       }
     }
   }]

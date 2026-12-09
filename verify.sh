@@ -94,27 +94,42 @@ TRUST=$(aws iam get-role --role-name "$GITHUB_ROLE" \
 if [ -z "$TRUST" ]; then
   bad "role $GITHUB_ROLE does not exist"
 else
-  SUB=$(printf '%s' "$TRUST" | python3 -c '
-import json,sys
-doc = json.load(sys.stdin)
-st = doc["Statement"][0]["Condition"]["StringEquals"]
-print(st.get("token.actions.githubusercontent.com:sub", ""))
-')
   AUD=$(printf '%s' "$TRUST" | python3 -c '
 import json,sys
 doc = json.load(sys.stdin)
 print(doc["Statement"][0]["Condition"]["StringEquals"].get("token.actions.githubusercontent.com:aud", ""))
 ')
+  SUBS=$(printf '%s' "$TRUST" | python3 -c '
+import json,sys
+doc = json.load(sys.stdin)
+raw = doc["Statement"][0]["Condition"]["StringEquals"].get("token.actions.githubusercontent.com:sub", "")
+values = raw if isinstance(raw, list) else [raw]
+for value in values:
+    print(value)
+')
   check "audience" "$AUD" "sts.amazonaws.com"
-  if [ "$SUB" = "repo:${GITHUB_REPO}:ref:refs/heads/main" ]; then
-    ok "subject is exactly repo:${GITHUB_REPO}:ref:refs/heads/main"
+
+  # GitHub now puts immutable numeric IDs in the subject, so both of these are
+  # legitimate and nothing else is.
+  ALLOWED='^repo:normid291(@[0-9]+)?/aws-cicd-github-oidc(@[0-9]+)?:ref:refs/heads/main$'
+  UNEXPECTED=0
+  COUNT=0
+  while IFS= read -r SUB; do
+    [ -z "$SUB" ] && continue
+    COUNT=$((COUNT + 1))
+    if printf '%s' "$SUB" | grep -qE "$ALLOWED"; then
+      ok "subject $SUB"
+    else
+      bad "subject ${SUB} is not main on this repository"
+      UNEXPECTED=1
+    fi
+  done <<< "$SUBS"
+
+  [ "$COUNT" -gt 0 ] || bad "no subject condition at all"
+  if printf '%s' "$SUBS" | grep -qE ':\*|\?|\*'; then
+    bad "a subject contains a wildcard, any branch or fork could assume the role"
   else
-    bad "subject is $SUB, expected repo:${GITHUB_REPO}:ref:refs/heads/main"
-  fi
-  if printf '%s' "$SUB" | grep -qE ':\*|\?'; then
-    bad "subject contains a wildcard, any branch or fork could assume the role"
-  else
-    ok "no wildcard in the subject"
+    ok "no wildcard in any subject"
   fi
 fi
 
