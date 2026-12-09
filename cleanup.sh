@@ -24,6 +24,8 @@ bad() { echo -e "${RED}  FAIL  $*${NC}"; FAILED=1; }
 FAILED=0
 awsq() { aws "$@" --region "$REGION" --output text; }
 
+ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text 2>/dev/null || echo '<your-account-id>')
+
 YES=0
 for arg in "$@"; do
   case "$arg" in
@@ -112,7 +114,7 @@ To remove them as well:
   aws iam delete-role --role-name $GITHUB_ROLE
   aws iam detach-role-policy --role-name $LAMBDA_ROLE --policy-arn arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
   aws iam delete-role --role-name $LAMBDA_ROLE
-  aws iam delete-open-id-connect-provider --open-id-connect-provider-arn arn:aws:iam::\$ACCOUNT_ID:oidc-provider/token.actions.githubusercontent.com
+  aws iam delete-open-id-connect-provider --open-id-connect-provider-arn arn:aws:iam::$ACCOUNT_ID:oidc-provider/token.actions.githubusercontent.com
 EOF
 
 exit "$FAILED"
