@@ -10,6 +10,12 @@ Built as Project 5 of an AWS engineering series, where the brief was a pipeline
 that tests every commit and deploys successful builds to production with no
 manual step.
 
+**Status:** the deployment was verified end to end on 9 December 2026 and torn
+down on 12 December 2026, so the URL below no longer answers. Everything in this
+README was read back from the live account at the time; the pipeline, the roles
+and the OIDC provider are still in place and `./deploy.sh` plus
+`./iam/create-roles.sh` rebuild it from scratch.
+
 ## What it deploys
 
 ```
@@ -257,13 +263,22 @@ log group, then reads each one back and exits nonzero naming anything that
 survived. Tested against a stub in three states: present, already absent, and a
 delete that does not take effect.
 
+This was run on 12 December 2026. The function, its URL, the resource policy and
+the log group are gone, and the URL now answers `403`. The account was read back
+afterwards: no functions, no log groups, no buckets, no instances, no database,
+no security groups beyond `default`.
+
 The IAM roles and the OIDC provider are deliberately left alone, because they
 are reusable and deleting them is an account level change. The script prints
-the five commands that remove them.
+the five commands that remove them. After the teardown `DEPLOY_ENABLED` was set
+to `false` in the repository, so a later push runs the four CI jobs and skips the
+deploy instead of failing against a function that no longer exists.
 
 ## Deployment record
 
-Read back from the account and the live URL on 9 December 2026.
+Read back from the account and the live URL on 9 December 2026. The live rows
+describe the deployment as it stood on that date; the teardown row records what
+replaced it on 12 December.
 
 | Item | Value |
 |---|---|
@@ -281,4 +296,4 @@ Read back from the account and the live URL on 9 December 2026.
 | Log group | `/aws/lambda/aws-cicd-github-oidc`, retention 7 days |
 | Reserved concurrency | none, account limit is 10 unreserved |
 | Stored credentials | none |
-| Teardown | Not yet run |
+| Teardown | Run on 12 December 2026, function, URL, resource policy and log group deleted and the account read back clean |
